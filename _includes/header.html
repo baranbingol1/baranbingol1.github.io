@@ -94,22 +94,28 @@
     // new page expands out of the button (dawn); to dark, the old light page
     // contracts back into it (dusk). No View Transitions or reduced motion:
     // switch instantly.
-    var inFlight = false, pending = null, active = null, gen = 0, target = null;
+    // Cancelling a live circular reveal can crash Chromium. Keep the latest
+    // requested theme until the current reveal has released its snapshots.
+    var requested = null;
 
-    function reveal(theme) {
-      var current = ++gen;
-      inFlight = true;
-      target = theme;
+    function reveal() {
+      var theme = requested;
+      if (typeof document.startViewTransition !== 'function' ||
+          (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+        apply(theme, true);
+        requested = null;
+        return;
+      }
       root.setAttribute('data-theme-transition', 'to-' + theme);
+      var active;
       try {
         active = document.startViewTransition(function () { apply(theme, true); });
       } catch (e) {
         apply(theme, true);
-        settle(current);
+        settle();
         return;
       }
       active.ready.then(function () {
-        if (current !== gen) return;
         var r = btn.getBoundingClientRect();
         var w = window.innerWidth, h = window.innerHeight;
         var x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -128,49 +134,28 @@
           pseudoElement: opening ? '::view-transition-new(root)' : '::view-transition-old(root)'
         });
       }).catch(function () {});
-      active.finished.finally(function () { settle(current); }).catch(function () {});
+      active.finished.then(settle, settle);
     }
 
-    function settle(current) {
-      if (current !== gen) return;
-      active = null;
+    function settle() {
       root.removeAttribute('data-theme-transition');
-      var next = pending;
-      pending = null;
-      // Changing theme CSS while Chromium still holds the snapshots can crash
-      // it; wait two frames before applying a click that interrupted the wipe.
-      if (next) requestAnimationFrame(function () { requestAnimationFrame(function () {
-        inFlight = false;
-        toggle(next);
+      requestAnimationFrame(function () { requestAnimationFrame(function () {
+        if (requested === root.getAttribute('data-theme')) requested = null;
+        else reveal();
       }); });
-      else inFlight = false;
-    }
-
-    function toggle(theme) {
-      if (typeof document.startViewTransition !== 'function' ||
-          (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-        apply(theme, true);
-        return;
-      }
-      if (inFlight) {
-        pending = theme;
-        try { if (active) active.skipTransition(); } catch (e) { /* already done */ }
-        return;
-      }
-      reveal(theme);
     }
 
     function onToggleClick() {
-      // Toggle from where the page is heading: mid-reveal, data-theme may not
-      // have been updated yet.
-      var current = pending || (inFlight ? target : root.getAttribute('data-theme'));
-      toggle(current === 'dark' ? 'light' : 'dark');
+      var idle = requested === null;
+      var current = requested || root.getAttribute('data-theme');
+      requested = current === 'dark' ? 'light' : 'dark';
+      if (idle) reveal();
     }
     btn.addEventListener('click', onToggleClick);
     // During a View Transition the browser hit-tests every click to <html>, so a
     // second tap on the toggle mid-reveal would be lost. Map it back by position.
     document.addEventListener('click', function (e) {
-      if (!inFlight || e.target !== root) return;
+      if (!requested || e.target !== root) return;
       var r = btn.getBoundingClientRect();
       if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) onToggleClick();
     });
