@@ -52,6 +52,7 @@
              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/>
         </svg>
+        <span class="theme-toggle-origin" aria-hidden="true"></span>
       </button>
     </div>
   </div>
@@ -98,6 +99,28 @@
     // requested theme until the current reveal has released its snapshots.
     var requested = null;
 
+    // The button's centre and the radius needed to cover the page, in the
+    // snapshot's own pixels. Those differ from viewport pixels on phones, where
+    // the snapshot also covers the area behind the browser toolbars, so ask the
+    // browser where it put the marker inside the button.
+    function geometry() {
+      var mark = getComputedStyle(root, '::view-transition-group(theme-origin)');
+      var page = getComputedStyle(root, '::view-transition-group(root)');
+      var w = parseFloat(page.width) || window.innerWidth;
+      var h = parseFloat(page.height) || window.innerHeight;
+      var x, y;
+      if (mark.transform && mark.transform !== 'none') {
+        var m = new DOMMatrix(mark.transform);
+        x = m.e + parseFloat(mark.width) / 2;
+        y = m.f + parseFloat(mark.height) / 2;
+      } else {
+        var r = btn.getBoundingClientRect();
+        x = r.left + r.width / 2;
+        y = r.top + r.height / 2;
+      }
+      return { x: x, y: y, radius: Math.hypot(Math.max(x, w - x), Math.max(y, h - y)) };
+    }
+
     function reveal() {
       var theme = requested;
       if (typeof document.startViewTransition !== 'function' ||
@@ -107,7 +130,7 @@
         return;
       }
       root.setAttribute('data-theme-transition', 'to-' + theme);
-      var active;
+      var active, wipe;
       try {
         active = document.startViewTransition(function () { apply(theme, true); });
       } catch (e) {
@@ -116,25 +139,27 @@
         return;
       }
       active.ready.then(function () {
-        var r = btn.getBoundingClientRect();
-        var w = window.innerWidth, h = window.innerHeight;
-        var x = r.left + r.width / 2, y = r.top + r.height / 2;
-        // Percentages, not pixels: they resolve against the snapshot's own box,
-        // which can differ from the viewport (mobile toolbars, zoom). A circle's
-        // radius % is relative to hypot(w, h) / sqrt(2).
-        var at = 'at ' + (x / w) * 100 + '% ' + (y / h) * 100 + '%';
-        var radius = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)) /
-                     (Math.hypot(w, h) / Math.SQRT2) * 100;
-        var path = ['circle(0% ' + at + ')', 'circle(' + radius + '% ' + at + ')'];
+        var g = geometry();
+        var at = ' at ' + g.x + 'px ' + g.y + 'px)';
+        var path = ['circle(0px' + at, 'circle(' + g.radius + 'px' + at];
         var opening = theme === 'light';
-        root.animate({ clipPath: opening ? path : path.slice().reverse() }, {
+        wipe = root.animate({ clipPath: opening ? path : path.slice().reverse() }, {
           duration: 460,
-          easing: 'cubic-bezier(.2, .8, .2, 1)',
+          // Opening gets a gentler curve: with the closing one the circle is
+          // nearly full size within 100ms and reads as a plain flash.
+          easing: opening ? 'cubic-bezier(.45, 0, .55, 1)' : 'cubic-bezier(.2, .8, .2, 1)',
           fill: 'both',
           pseudoElement: opening ? '::view-transition-new(root)' : '::view-transition-old(root)'
         });
       }).catch(function () {});
-      active.finished.then(settle, settle);
+
+      // `fill: 'both'` outlives the transition and would clip the same snapshot
+      // next time, so remove the animation once the snapshots are gone.
+      function done() {
+        if (wipe) wipe.cancel();
+        settle();
+      }
+      active.finished.then(done, done);
     }
 
     function settle() {

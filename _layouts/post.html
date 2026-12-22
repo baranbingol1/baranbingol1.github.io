@@ -70,7 +70,8 @@ layout: default
 (function () {
   var bar = document.querySelector(".reading-progress");
   var fill = document.querySelector(".reading-progress-fill");
-  if (!bar || !fill) return;
+  var content = document.querySelector(".post-content");
+  if (!bar || !fill || !content) return;
 
   // Hoist out of <main>/.wrapper and off the flex <body>. Nested
   // position:fixed inside a flex body is what made this strip scroll away
@@ -82,12 +83,13 @@ layout: default
     queued = false;
     var vv = window.visualViewport;
     var viewH = vv ? vv.height : window.innerHeight;
-    var scrollY = window.scrollY || document.documentElement.scrollTop || 0;
-    if (vv) scrollY += vv.offsetTop;
-    var max = document.documentElement.scrollHeight - viewH;
-    var p = max > 0 ? Math.min(1, Math.max(0, scrollY / max)) : 0;
+    var pageY = window.scrollY || document.documentElement.scrollTop || 0;
+    var scrollY = vv ? pageY + vv.offsetTop : pageY;
+    // Full when the end of the post reaches the bottom of the screen. The
+    // post nav and footer below it aren't reading.
+    var max = content.getBoundingClientRect().bottom + pageY - viewH;
+    var p = max > 0 ? Math.min(1, Math.max(0, scrollY / max)) : 1;
     fill.style.width = (p * 100) + "%";
-    fill.style.backgroundSize = bar.offsetWidth + "px 100%";
 
     // Keep the strip glued to the visible top when the visual viewport
     // pans (URL bar, pinch-zoom). translate3d also keeps the compositor
@@ -147,6 +149,10 @@ layout: default
 
     link.addEventListener("click", function (e) {
       e.preventDefault();
+      // A section near the end may not be able to reach the top, so keep the
+      // one that was asked for until the reader scrolls on their own.
+      pinned = headings.indexOf(heading);
+      onScroll();
       heading.scrollIntoView({
         behavior: reduceMotion.matches ? "auto" : "smooth",
         block: "start"
@@ -165,16 +171,22 @@ layout: default
   document.body.appendChild(nav);
   nav.classList.add("is-ready");
 
-  var current = -1, queued = false;
+  var current = -1, queued = false, pinned = -1;
   function update() {
     queued = false;
     // -1, not 0: at the top of a post the reader is in the intro, above the
     // first heading. Highlighting section 1 there would be a lie.
     var found = -1;
+    // The line a heading has to cross. Short closing sections can never reach
+    // the top of the screen, so the line slides down as the post runs out.
+    var line = 120, left = content.getBoundingClientRect().bottom - innerHeight;
+    var range = innerHeight * 0.6;
+    if (window.scrollY > 0 && left < range) line += (innerHeight - line) * (1 - Math.max(0, left) / range);
     for (var i = 0; i < items.length; i++) {
-      if (items[i].heading.getBoundingClientRect().top <= 120) found = i;
+      if (items[i].heading.getBoundingClientRect().top <= line) found = i;
       else break;
     }
+    if (pinned >= 0) found = pinned;
     if (found === current) return;
     if (current >= 0) {
       items[current].link.classList.remove("is-active");
@@ -191,6 +203,11 @@ layout: default
   }
   addEventListener("scroll", onScroll, { passive: true });
   addEventListener("resize", onScroll, { passive: true });
+  ["wheel", "touchstart", "keydown", "mousedown"].forEach(function (type) {
+    addEventListener(type, function (e) {
+      if (!nav.contains(e.target)) pinned = -1;
+    }, { passive: true });
+  });
   update();
 })();
 </script>

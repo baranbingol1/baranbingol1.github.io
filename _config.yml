@@ -9,6 +9,16 @@
 title: Baran's Blog
 description: AI Engineer
 github_username: baranbingol1
+linkedin_username: baran-b-0a43a0252
+website: https://bbingol.com
+
+# jekyll-seo-tag publishes these as `sameAs` on the homepage, which tells search
+# engines these profiles belong to the same person.
+social:
+  links:
+    - https://bbingol.com
+    - https://github.com/baranbingol1
+    - https://www.linkedin.com/in/baran-b-0a43a0252/
 
 # English chrome and tagline. Turkish posts set `lang: tr` so they get
 # <html lang="tr"> and land in the homepage archive, not the main list.
